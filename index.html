@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>临时聊天室 · 密码直连</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%94%92%3C/text%3E%3C/svg%3E" />
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root{
+    --bg:#eef2f8; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --brand:#2563eb; --brand-d:#1d4ed8; --soft:#eff4ff;
+    --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --radius:16px; --shadow:0 10px 30px rgba(15,23,42,.08);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:
+      radial-gradient(1100px 560px at 8% -12%, #dbe7ff 0%, transparent 62%),
+      radial-gradient(900px 520px at 108% 4%, #e3fbff 0%, transparent 58%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  .hidden{display:none !important}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  /* ---------- 入口 ---------- */
+  .lobby{max-width:1000px;margin:0 auto;padding:52px 20px 44px}
+  .brand{text-align:center;margin-bottom:28px}
+  .brand h1{font-size:27px;margin:0 0 8px;letter-spacing:-.5px}
+  .brand p{margin:0;color:var(--muted);font-size:14px}
+  .entry{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:24px;box-shadow:var(--shadow)}
+  .card h2{font-size:16.5px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+  .card .sub{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.5}
+  label{display:block;font-size:12.5px;font-weight:600;color:#334155;margin:15px 0 6px}
+  label .tip{font-weight:400;color:var(--muted)}
+  input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:11px;
+    font:inherit;font-size:14px;background:#fbfcfe;color:var(--ink);transition:.15s}
+  input:focus{outline:none;border-color:var(--brand);background:#fff;
+    box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  button{font:inherit;font-weight:600;border:none;border-radius:11px;cursor:pointer;
+    padding:11px 16px;background:var(--brand);color:#fff;transition:.15s}
+  button:hover{background:var(--brand-d)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .card > button{width:100%;margin-top:18px}
+  .note{margin-top:22px;font-size:12.5px;color:var(--muted);line-height:1.7;
+    background:rgba(255,255,255,.72);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .note b{color:#334155}
+  .warnbox{display:none;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;
+    padding:10px 14px;border-radius:10px;font-size:13px;margin-bottom:18px}
+
+  /* ---------- 房间 ---------- */
+  .room{display:flex;flex-direction:column;height:100vh;height:100dvh;max-width:940px;
+    margin:0 auto;padding:16px}
+  @media(min-width:721px){.room{padding:20px}}
+  .shell{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--card);
+    border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden;position:relative}
+  .rhead{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:12px 16px;border-bottom:1px solid var(--line);background:linear-gradient(#fff,#fbfcff)}
+  .who{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+  .rav{width:38px;height:38px;border-radius:12px;flex:0 0 38px;display:grid;place-items:center;
+    background:linear-gradient(150deg,#dbeafe,#eff6ff);border:1px solid #d7e5ff;font-size:17px}
+  .rmeta{min-width:0;flex:1 1 auto}
+  .rtitle{font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rsub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .racts{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:5px 10px;
+    border-radius:999px;background:#f1f5f9;color:#475569;white-space:nowrap;flex:0 0 auto}
+  .dot{width:7px;height:7px;border-radius:50%;background:#94a3b8;flex:0 0 7px}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(22,163,74,.16)}
+  .dot.wait{background:var(--warn);animation:pulse 1.2s infinite}
+  .dot.bad{background:var(--bad)}
+  .ghostbtn{padding:8px 12px;font-size:13px;background:#fff;color:#334155;
+    border:1px solid var(--line);border-radius:10px;font-weight:600}
+  .ghostbtn:hover{background:#f8fafc;color:var(--ink);border-color:#cbd5e1}
+  @media(max-width:640px){
+    .pill{font-size:11.5px;padding:4px 8px}
+  }
+  @media(max-width:520px){
+    .rav{display:none}
+    .rsub{display:none}
+    .rhead{padding:10px 12px}
+    .rtitle{font-size:14px}
+  }
+
+  /* ---------- 消息区 ---------- */
+  .msgs{flex:1;min-height:0;overflow-y:auto;padding:18px 16px 12px;
+    display:flex;flex-direction:column;gap:14px;background:#f7f9fc}
+  .msgs::-webkit-scrollbar{width:9px}
+  .msgs::-webkit-scrollbar-thumb{background:#d5dde9;border-radius:9px;border:3px solid #f7f9fc}
+  .sys{text-align:center;font-size:12px;color:var(--muted);padding:2px 0;animation:pop .18s ease}
+  .sys span{background:#eef2f7;padding:4px 11px;border-radius:999px;display:inline-block;max-width:90%;line-height:1.5}
+  .msg{display:flex;gap:9px;animation:pop .18s ease}
+  .msg.mine{flex-direction:row-reverse}
+  .av{width:32px;height:32px;border-radius:50%;flex:0 0 32px;display:grid;place-items:center;
+    font-size:12.5px;font-weight:700;color:#fff;background:#0ea5e9;user-select:none}
+  .msg.mine .av{background:linear-gradient(150deg,#3b82f6,#2563eb)}
+  .body{min-width:0;max-width:min(74%,540px);display:flex;flex-direction:column;gap:4px}
+  .msg.mine .body{align-items:flex-end}
+  .meta{font-size:11.5px;color:var(--muted);padding:0 4px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .bubble{padding:10px 14px;border-radius:14px;background:#fff;border:1px solid var(--line);
+    font-size:14.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;
+    box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .msg.mine .bubble{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:transparent;color:#fff}
+  .bubble a{color:var(--brand-d);text-decoration:underline;word-break:break-all}
+  .msg.mine .bubble a{color:#e0edff}
+  .bubble.file{padding:10px 12px}
+  .bubble.img{padding:5px;background:#fff}
+  .msg.mine .bubble.img{background:#fff}
+  .fpreview{display:block;max-width:260px;max-height:260px;border-radius:10px;cursor:zoom-in;object-fit:cover}
+  .filecard{display:flex;align-items:center;gap:10px;min-width:0;width:100%}
+  .ficon{width:38px;height:38px;border-radius:10px;background:#eef2ff;color:#4338ca;
+    display:grid;place-items:center;font-size:18px;flex:0 0 38px}
+  .msg.mine .ficon{background:rgba(255,255,255,.18);color:#fff}
+  .finfo{flex:1;min-width:0;max-width:210px}
+  .fname{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .fsz{font-size:11.5px;opacity:.78;margin-top:2px}
+  .bar{height:5px;border-radius:4px;background:rgba(148,163,184,.32);overflow:hidden;
+    margin-top:7px;display:none}
+  .bar i{display:block;height:100%;width:0;border-radius:4px;background:var(--brand);
+    transition:width .12s linear}
+  .msg.mine .bar i{background:#fff}
+  .dlbtn{padding:6px 11px;font-size:12.5px;border-radius:8px;flex:0 0 auto;
+    background:#e6efff;color:#1e40af;border:1px solid #cbdcff;font-weight:700}
+  .dlbtn:hover{background:#d7e6ff}
+  .dlbtn:disabled{opacity:.5;background:#f1f5f9;color:#94a3b8;border-color:var(--line);cursor:default}
+  .msg.mine .dlbtn{background:rgba(255,255,255,.2);color:#fff;border-color:rgba(255,255,255,.35)}
+  .msg.mine .dlbtn:hover{background:rgba(255,255,255,.32)}
+
+  /* ---------- 输入区 ---------- */
+  .typing{height:18px;padding:0 18px;font-size:12px;color:var(--muted);background:#fff}
+
+  /* 空状态 */
+  .empty{margin:auto;text-align:center;color:var(--muted);padding:24px 16px;
+    max-width:440px;animation:pop .25s ease}
+  .empty .eicon{font-size:38px;line-height:1;margin-bottom:14px}
+  .etitle{font-size:15px;font-weight:700;color:#334155;margin-bottom:6px}
+  .esub{font-size:13px;line-height:1.65}
+  .pwchip{display:inline-flex;align-items:center;gap:8px;margin-top:14px;background:#fff;
+    border:1px solid var(--line);border-radius:10px;padding:7px 8px 7px 12px;font-size:13px;
+    color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .pwchip button{padding:5px 10px;font-size:12px;border-radius:7px;margin:0}
+  .composer{display:flex;align-items:flex-end;gap:8px;padding:10px 12px;
+    padding-bottom:calc(10px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--line);background:#fff}
+  .iconbtn{width:42px;height:42px;flex:0 0 42px;padding:0;border-radius:12px;background:#f1f5f9;
+    color:#334155;font-size:18px;display:grid;place-items:center}
+  .iconbtn:hover{background:#e2e8f0;color:#0f172a}
+  textarea#input{flex:1;resize:none;border:1px solid var(--line);border-radius:12px;
+    padding:11px 12px;font:inherit;font-size:14.5px;line-height:1.5;max-height:140px;
+    background:#fbfcfe;color:var(--ink);transition:.15s}
+  textarea#input:focus{outline:none;border-color:var(--brand);background:#fff;
+    box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  textarea#input:disabled{background:#f8fafc;color:var(--muted)}
+  #btnSend{height:42px;padding:0 20px;flex:0 0 auto}
+  .dropzone{position:absolute;inset:0;display:none;place-items:center;z-index:20;
+    background:rgba(37,99,235,.08);border:2px dashed var(--brand);border-radius:18px;
+    color:var(--brand-d);font-weight:700;font-size:15px}
+  .dropzone.show{display:grid}
+
+  /* ---------- Toast ---------- */
+  #toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(14px);
+    background:#0f172a;color:#fff;font-size:13px;padding:10px 16px;border-radius:10px;
+    opacity:0;pointer-events:none;transition:.22s;z-index:99;max-width:80vw;text-align:center}
+  #toast.show{opacity:.95;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+
+<!-- ================= 入口 ================= -->
+<section class="lobby" id="lobby">
+  <div class="brand">
+    <h1>临时聊天室</h1>
+    <p>设定一个密码 → 对方输入同一密码 → 点对点直连聊天，支持发文件</p>
+  </div>
+
+  <div class="warnbox" id="secWarn">
+    ⚠️ 当前环境可能无法使用点对点连接：需要联网加载 PeerJS 信令库，并通过 https 或 localhost 打开页面。
+  </div>
+
+  <div class="entry">
+    <div class="card">
+      <h2>① 创建房间</h2>
+      <p class="sub">设一个密码，把密码告诉对方，等他加入。</p>
+      <label>你的昵称</label>
+      <input type="text" id="nameA" placeholder="例如 阿俊" maxlength="16" autocomplete="off" />
+      <label>房间密码 <span class="tip">（至少 3 位，区分大小写）</span></label>
+      <input type="text" id="pwA" placeholder="例如 blue-cat-9527" autocomplete="off" />
+      <button id="btnCreate">创建并等待</button>
+    </div>
+
+    <div class="card" id="joinCard">
+      <h2>② 加入房间</h2>
+      <p class="sub">输入对方给的密码，连接成功后即可聊天。</p>
+      <label>你的昵称</label>
+      <input type="text" id="nameB" placeholder="例如 小夏" maxlength="16" autocomplete="off" />
+      <label>房间密码</label>
+      <input type="text" id="pwB" placeholder="对方告诉你的密码" autocomplete="off" />
+      <button id="btnJoin">连接</button>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>说明：</b>两个人可互相收发文字、图片和任意文件（拖动或粘贴也能发），一个房间同时只支持两人。
+    消息只在双方设备之间通过 WebRTC 加密直连传输，不经过聊天服务器，也不写入任何数据库——<b>关闭页面记录即消失</b>。
+    密码只用来生成房间号，拿到密码的人就能进入房间，请不要用重要密码。
+    想先自测？在同一台电脑上开两个标签页，一个创建、一个加入，输入同一密码即可。
+  </div>
+</section>
+
+<!-- ================= 房间 ================= -->
+<section class="room hidden" id="room">
+  <div class="shell" id="shell">
+    <div class="rhead">
+      <div class="who">
+        <div class="rav">🔒</div>
+        <div class="rmeta">
+          <div class="rtitle">临时聊天室</div>
+          <div class="rsub" id="roomSub">准备中…</div>
+        </div>
+      </div>
+      <div class="racts">
+        <span class="pill"><span class="dot" id="dot"></span><span id="statusText">未连接</span></span>
+        <button class="ghostbtn" id="btnLeave">离开</button>
+      </div>
+    </div>
+
+    <div class="msgs" id="msgs">
+      <div class="empty" id="emptyState">
+        <div class="eicon">🔒</div>
+        <div class="etitle" id="emptyTitle">准备中…</div>
+        <div class="esub" id="emptySub"></div>
+        <div class="pwchip hidden" id="emptyPw">
+          <span id="emptyPwText"></span>
+          <button id="btnCopyPw">复制密码</button>
+        </div>
+      </div>
+    </div>
+    <div class="typing" id="typing"></div>
+
+    <div class="composer">
+      <button class="iconbtn" id="btnFile" title="发送文件">📎</button>
+      <textarea id="input" rows="1" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+      <button id="btnSend">发送</button>
+    </div>
+
+    <div class="dropzone" id="dropzone">松手即可发送文件</div>
+  </div>
+</section>
+
+<input type="file" id="fileInput" multiple hidden />
+<div id="toast"></div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   常量 & 状态
+   ============================================================ */
+const APP_PREFIX = "tmcc2-";     // PeerJS 房间号前缀
+const CHUNK = 64 * 1024;          // 每次发送的字节数
+const HIGH_WATER = 8 * 1024 * 1024; // 缓冲区上限，超过就等待（背压）
+const TYPING_HOLD = 2200;         // 对方“正在输入”提示保留时间
+const TYPING_THROTTLE = 1300;     // 我方发送 typing 的节流间隔
+
+const state = {
+  role: null,          // 'host' | 'guest'
+  peer: null,
+  conn: null,
+  me: "我",
+  peerName: "",
+  pw: "",
+  roomId: "",
+  connected: false,
+  incoming: null,      // 当前接收中的文件
+  queue: [],           // 待发送文件队列
+  sending: false,
+  typingSentAt: 0,
+  typingTimer: null
+};
+
+/* ============================================================
+   小工具
+   ============================================================ */
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function esc(s){
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+function linkify(text){
+  return esc(text).replace(/(https?:\/\/[^\s<]+)/g,
+    u => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + "</a>");
+}
+function fmtSize(n){
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(2) + " GB";
+}
+function fmtTime(ts){
+  const d = new Date(ts || Date.now());
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+function initial(name){
+  const s = (name || "?").trim();
+  return s ? s.slice(0, 1).toUpperCase() : "?";
+}
+function fileIcon(name){
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (["png","jpg","jpeg","gif","webp","bmp","svg","heic"].includes(ext)) return "🖼️";
+  if (["mp4","mov","mkv","avi","webm"].includes(ext)) return "🎬";
+  if (["mp3","wav","flac","m4a","ogg"].includes(ext)) return "🎵";
+  if (["zip","rar","7z","gz","tar"].includes(ext)) return "🗜️";
+  if (["pdf"].includes(ext)) return "📕";
+  if (["doc","docx"].includes(ext)) return "📘";
+  if (["xls","xlsx","csv"].includes(ext)) return "📗";
+  if (["ppt","pptx"].includes(ext)) return "📙";
+  if (["txt","md","json","js","ts","html","css","py","cpp","java"].includes(ext)) return "📄";
+  return "📎";
+}
+function toast(msg){
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+}
+// 密码 -> 房间号（避免直接暴露密码，也满足 PeerJS 的 ID 字符规则）
+function hashRoom(pw){
+  const s = "v1|" + pw;
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b1;
+  for (let i = 0; i < s.length; i++){
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i * 7), 0x85ebca6b) >>> 0;
+  }
+  return APP_PREFIX + h1.toString(36) + h2.toString(36).slice(0, 7);
+}
+
+/* ============================================================
+   消息列表渲染
+   ============================================================ */
+const msgsEl = $("msgs");
+
+function nearBottom(){
+  return msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 140;
+}
+function scrollBottom(force){
+  if (force || nearBottom()){
+    requestAnimationFrame(() => { msgsEl.scrollTop = msgsEl.scrollHeight; });
+  }
+}
+function appendNode(node){
+  hideEmpty();
+  const stick = nearBottom();
+  msgsEl.appendChild(node);
+  scrollBottom(stick);
+}
+function hideEmpty(){
+  const e = $("emptyState");
+  if (e) e.classList.add("hidden");
+}
+function showEmpty(title, sub, pw){
+  const e = $("emptyState");
+  if (!e) return;
+  e.classList.remove("hidden");
+  $("emptyTitle").textContent = title || "";
+  $("emptySub").textContent = sub || "";
+  if (pw){
+    $("emptyPwText").textContent = pw;
+    $("emptyPw").classList.remove("hidden");
+  } else {
+    $("emptyPw").classList.add("hidden");
+  }
+}
+function systemMsg(text){
+  hideEmpty();
+  const d = document.createElement("div");
+  d.className = "sys";
+  const s = document.createElement("span");
+  s.textContent = text;
+  d.appendChild(s);
+  msgsEl.appendChild(d);
+  scrollBottom();
+}
+function buildMsgShell(mine, name, ts){
+  const wrap = document.createElement("div");
+  wrap.className = "msg " + (mine ? "mine" : "other");
+
+  const av = document.createElement("div");
+  av.className = "av";
+  av.textContent = initial(name);
+
+  const body = document.createElement("div");
+  body.className = "body";
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = (name || "对方") + " · " + fmtTime(ts);
+
+  body.appendChild(meta);
+  wrap.appendChild(av);
+  wrap.appendChild(body);
+  return { wrap, body, meta };
+}
+function addTextMsg(text, ts, mine){
+  const { wrap, body } = buildMsgShell(mine, mine ? state.me : (state.peerName || "对方"), ts);
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.innerHTML = linkify(text);
+  body.appendChild(bubble);
+  appendNode(wrap);
+}
+
+/* 文件卡片：progress / done / fail */
+function makeFileCard(opt){
+  const { name, size, mime, mine } = opt;
+  const { wrap, body, meta } = buildMsgShell(mine, mine ? state.me : (state.peerName || "对方"), Date.now());
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble file";
+  const card = document.createElement("div");
+  card.className = "filecard";
+
+  const icon = document.createElement("div");
+  icon.className = "ficon";
+  icon.textContent = fileIcon(name);
+
+  const info = document.createElement("div");
+  info.className = "finfo";
+  const fn = document.createElement("div");
+  fn.className = "fname";
+  fn.textContent = name;
+  fn.title = name;
+  const fs = document.createElement("div");
+  fs.className = "fsz";
+  fs.textContent = fmtSize(size) + (mine ? " · 准备发送" : " · 等待接收");
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const fill = document.createElement("i");
+  bar.appendChild(fill);
+  info.appendChild(fn);
+  info.appendChild(fs);
+  info.appendChild(bar);
+
+  const dl = document.createElement("button");
+  dl.className = "dlbtn";
+  dl.textContent = "下载";
+  dl.disabled = true;
+
+  card.appendChild(icon);
+  card.appendChild(info);
+  card.appendChild(dl);
+  bubble.appendChild(card);
+  body.appendChild(bubble);
+
+  let url = null;
+  function setUrl(blob){
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    dl.disabled = false;
+    dl.onclick = () => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+  }
+
+  const api = {
+    node: wrap,
+    progress(p){
+      const pct = Math.max(0, Math.min(100, Math.round(p * 100)));
+      bar.style.display = "block";
+      fill.style.width = pct + "%";
+      fs.textContent = fmtSize(size) + " · " + (mine ? "发送中 " : "接收中 ") + pct + "%";
+    },
+    done(blob){
+      bar.style.display = "none";
+      fs.textContent = fmtSize(size);
+      setUrl(blob);
+      if ((mime || "").startsWith("image/") && !wrap.querySelector(".fpreview")){
+        const img = document.createElement("img");
+        img.className = "fpreview";
+        img.src = url;
+        img.alt = name;
+        img.onclick = () => window.open(url, "_blank");
+        bubble.classList.add("img");
+        bubble.insertBefore(img, card);
+      }
+    },
+    fail(text){
+      bar.style.display = "none";
+      fs.textContent = fmtSize(size) + " · " + text;
+    }
+  };
+  return api;
+}
+
+/* ============================================================
+   状态栏 / 输入区
+   ============================================================ */
+const dotEl = $("dot"), statusEl = $("statusText"), subEl = $("roomSub");
+const input = $("input"), btnSend = $("btnSend"), btnFile = $("btnFile");
+
+function setStatus(kind, text){
+  dotEl.className = "dot" + (kind ? " " + kind : "");
+  statusEl.textContent = text;
+}
+function refreshComposer(){
+  const on = state.connected;
+  const narrow = window.matchMedia("(max-width: 520px)").matches;
+  input.disabled = !on;
+  btnFile.disabled = !on;
+  btnSend.disabled = !on;
+  input.placeholder = on
+    ? (narrow ? "发消息…" : "输入消息，Enter 发送，Shift+Enter 换行")
+    : "等待连接建立…";
+}
+function autoGrow(){
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 140) + "px";
+}
+
+/* ============================================================
+   数据通道
+   ============================================================ */
+function sendJSON(obj){
+  const c = state.conn;
+  if (c && c.open) c.send(JSON.stringify(obj));
+}
+
+function bindConn(conn){
+  state.conn = conn;
+  setStatus("wait", "正在握手…");
+
+  conn.on("open", () => {
+    state.connected = true;
+    setStatus("ok", "已连接");
+    hideEmpty();
+    sendJSON({ t: "hi", name: state.me });
+    systemMsg("已建立点对点加密连接，消息不经过聊天服务器");
+    refreshComposer();
+    input.focus();
+  });
+
+  conn.on("data", handleData);
+
+  conn.on("close", () => {
+    if (state.conn !== conn) return;
+    state.connected = false;
+    state.conn = null;
+    state.incoming = null;
+    state.queue.length = 0;
+    setStatus("bad", "对方已离开");
+    systemMsg("对方已离开房间");
+    refreshComposer();
+  });
+
+  conn.on("error", () => {
+    setStatus("bad", "通道出错");
+  });
+}
+
+function handleData(data){
+  if (typeof data === "string"){
+    let m;
+    try { m = JSON.parse(data); } catch (e) { return; }
+    switch (m.t){
+      case "hi":
+        state.peerName = (m.name || "对方").slice(0, 16);
+        subEl.textContent = "与 " + state.peerName + " 的私密对话 · 密码房间";
+        document.title = state.peerName + " · 临时聊天室";
+        if (state.connected) setStatus("ok", "已连接 · " + state.peerName);
+        break;
+      case "msg":
+        hideTyping();
+        addTextMsg(m.text, m.ts, false);
+        break;
+      case "typing":
+        showTyping();
+        break;
+      case "file":
+        beginIncoming(m);
+        break;
+      case "file-end":
+        endIncoming(m.id);
+        break;
+      case "bye":
+        state.connected = false;
+        setStatus("bad", "对方已离开");
+        systemMsg("对方已离开房间");
+        refreshComposer();
+        break;
+    }
+    return;
+  }
+  onBinary(data);
+}
+
+function onBinary(data){
+  const inc = state.incoming;
+  if (!inc) return;
+  let u8;
+  if (data instanceof ArrayBuffer) u8 = new Uint8Array(data);
+  else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  else if (data instanceof Blob) { data.arrayBuffer().then(b => onBinary(b)); return; }
+  else return;
+
+  inc.chunks.push(u8);
+  inc.received += u8.byteLength;
+  inc.card.progress(inc.size ? Math.min(1, inc.received / inc.size) : 1);
+  if (inc.size && inc.received >= inc.size) finishIncoming();
+}
+
+function beginIncoming(m){
+  if (state.incoming) finishIncoming();
+  const card = makeFileCard({ name: m.name, size: m.size, mime: m.mime, mine: false });
+  appendNode(card.node);
+  state.incoming = {
+    id: m.id, name: m.name, mime: m.mime, size: m.size,
+    chunks: [], received: 0, card
+  };
+  card.progress(0);
+}
+
+function endIncoming(id){
+  const inc = state.incoming;
+  if (!inc || inc.id !== id) return;
+  finishIncoming();
+}
+
+function finishIncoming(){
+  const inc = state.incoming;
+  if (!inc) return;
+  state.incoming = null;
+  const blob = new Blob(inc.chunks, { type: inc.mime || "application/octet-stream" });
+  inc.card.done(blob);
+  inc.chunks.length = 0;
+  scrollBottom();
+}
+
+/* ============================================================
+   发送文件（带背压的流式分片）
+   ============================================================ */
+function enqueueFiles(files){
+  if (!state.connected){ toast("还没连上对方，稍后再发"); return; }
+  const list = Array.from(files || []).filter(f => f && f.size >= 0);
+  if (!list.length) return;
+  if (list.some(f => f.size > 200 * 1024 * 1024)){
+    toast("文件较大，传输期间请让双方页面保持在前台");
+  }
+  state.queue.push(...list);
+  pump();
+}
+
+async function pump(){
+  if (state.sending) return;
+  state.sending = true;
+  try {
+    while (state.queue.length){
+      const f = state.queue.shift();
+      await sendFile(f);
+    }
+  } finally {
+    state.sending = false;
+  }
+}
+
+async function sendFile(file){
+  const id = "f" + Math.random().toString(36).slice(2, 10);
+  const card = makeFileCard({ name: file.name, size: file.size, mime: file.type, mine: true });
+  appendNode(card.node);
+
+  const conn = state.conn;
+  if (!conn || !conn.open){ card.fail("连接已断开"); return; }
+
+  conn.send(JSON.stringify({ t: "file", id, name: file.name, mime: file.type, size: file.size, ts: Date.now() }));
+
+  const dc = conn.dataChannel; // 底层 RTCDataChannel，用于查看缓冲区
+  let offset = 0, tick = 0;
+  try {
+    while (offset < file.size){
+      if (!state.conn || !state.conn.open){ card.fail("连接已断开"); return; }
+      if (dc && dc.bufferedAmount > HIGH_WATER){
+        await sleep(8);
+        continue;
+      }
+      const end = Math.min(offset + CHUNK, file.size);
+      const buf = await file.slice(offset, end).arrayBuffer();
+      state.conn.send(buf);
+      offset = end;
+      card.progress(offset / file.size);
+      if ((++tick & 15) === 0) await sleep(0); // 偶尔让出主线程
+    }
+    state.conn.send(JSON.stringify({ t: "file-end", id }));
+  } catch (err){
+    card.fail("发送中断");
+    return;
+  }
+
+  card.done(file);
+  scrollBottom();
+}
+
+/* ============================================================
+   正在输入
+   ============================================================ */
+const typingEl = $("typing");
+function showTyping(){
+  typingEl.textContent = (state.peerName || "对方") + " 正在输入…";
+  clearTimeout(state.typingTimer);
+  state.typingTimer = setTimeout(hideTyping, TYPING_HOLD);
+}
+function hideTyping(){
+  clearTimeout(state.typingTimer);
+  typingEl.textContent = "";
+}
+
+/* ============================================================
+   连接流程
+   ============================================================ */
+function showRoom(){
+  $("lobby").classList.add("hidden");
+  $("room").classList.remove("hidden");
+  refreshComposer();
+}
+
+function startHost(pw, name){
+  if (state.peer){ try { state.peer.destroy(); } catch (e) {} state.peer = null; }
+  state.role = "host";
+  state.me = name;
+  state.pw = pw;
+  state.roomId = hashRoom(pw);
+  showRoom();
+  subEl.textContent = "密码 " + pw + " · 把密码告诉对方";
+  setStatus("wait", "正在创建房间…");
+  showEmpty("正在创建房间…", "马上就好", pw);
+
+  const peer = new Peer(state.roomId);
+  state.peer = peer;
+
+  peer.on("open", () => {
+    setStatus("wait", "等待对方加入…");
+    subEl.textContent = "密码 " + pw + " · 等待对方";
+    showEmpty("等待对方加入", "把密码发给对方，让他在「加入房间」里输入同一密码即可", pw);
+  });
+
+  peer.on("error", err => {
+    const type = err && err.type;
+    if (type === "unavailable-id"){
+      setStatus("bad", "该密码的房间已存在");
+      systemMsg("这个密码已被别人用作房间号，请点「离开」换个密码重新创建");
+      $("btnCreate").disabled = false;
+      peer.destroy();
+    } else if (type === "network" || type === "server-error" || type === "socket-error"){
+      setStatus("bad", "信令服务不可用");
+      systemMsg("连接不上信令服务器，请检查网络后刷新页面重试");
+      $("btnCreate").disabled = false;
+    } else {
+      setStatus("bad", "创建失败：" + type);
+      $("btnCreate").disabled = false;
+    }
+  });
+
+  peer.on("connection", c => {
+    if (state.conn && state.conn.open){         // 仅支持两人私聊
+      try { c.close(); } catch (e) {}
+      return;
+    }
+    bindConn(c);
+  });
+
+  peer.on("disconnected", () => {
+    try { peer.reconnect(); } catch (e) {}
+  });
+}
+
+function startGuest(pw, name){
+  if (state.peer){ try { state.peer.destroy(); } catch (e) {} state.peer = null; }
+  state.role = "guest";
+  state.me = name;
+  state.pw = pw;
+  state.roomId = hashRoom(pw);
+  showRoom();
+  subEl.textContent = "密码 " + pw + " · 正在连接";
+  setStatus("wait", "正在连接…");
+  showEmpty("正在连接…", "正在用这个密码寻找对方的房间，请稍候");
+
+  const peer = new Peer();
+  state.peer = peer;
+
+  peer.on("open", () => {
+    const c = peer.connect(state.roomId, { reliable: true });
+    bindConn(c);
+  });
+
+  peer.on("error", err => {
+    const type = err && err.type;
+    if (type === "peer-unavailable"){
+      setStatus("bad", "没找到这个房间");
+      systemMsg("没有找到对应密码的房间：请确认对方已经点了「创建并等待」，且密码完全一致（区分大小写）。可点「离开」后重试");
+      $("btnJoin").disabled = false;
+      refreshComposer();
+    } else if (type === "network" || type === "server-error" || type === "socket-error"){
+      setStatus("bad", "信令服务不可用");
+      systemMsg("连接不上信令服务器，请检查网络后刷新页面重试");
+      $("btnJoin").disabled = false;
+    } else {
+      setStatus("bad", "连接失败：" + type);
+      $("btnJoin").disabled = false;
+    }
+  });
+
+  peer.on("disconnected", () => {
+    try { peer.reconnect(); } catch (e) {}
+  });
+}
+
+function leaveRoom(){
+  sendJSON({ t: "bye" });
+  state.connected = false;
+  try { if (state.conn) state.conn.close(); } catch (e) {}
+  try { if (state.peer) state.peer.destroy(); } catch (e) {}
+  state.peer = null;
+  state.conn = null;
+  state.incoming = null;
+  state.queue.length = 0;
+  state.sending = false;
+  state.peerName = "";
+  document.title = "临时聊天室 · 密码直连";
+  msgsEl.querySelectorAll(".msg, .sys").forEach(c => c.remove());
+  hideEmpty();
+  typingEl.textContent = "";
+  $("room").classList.add("hidden");
+  $("lobby").classList.remove("hidden");
+  $("btnCreate").disabled = false;
+  $("btnJoin").disabled = false;
+  refreshComposer();
+}
+
+/* ============================================================
+   入口按钮
+   ============================================================ */
+$("btnCreate").addEventListener("click", () => {
+  const pw = $("pwA").value.trim();
+  const name = $("nameA").value.trim() || "房主";
+  if (pw.length < 3){ toast("密码至少 3 位"); $("pwA").focus(); return; }
+  $("btnCreate").disabled = true;
+  startHost(pw, name);
+});
+
+$("btnJoin").addEventListener("click", () => {
+  const pw = $("pwB").value.trim();
+  const name = $("nameB").value.trim() || "访客";
+  if (pw.length < 3){ toast("请输入正确的密码"); $("pwB").focus(); return; }
+  $("btnJoin").disabled = true;
+  startGuest(pw, name);
+});
+
+["pwA", "pwB", "nameA", "nameB"].forEach(id => {
+  $(id).addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (id === "nameA") $("pwA").focus();
+    else if (id === "nameB") $("pwB").focus();
+    else if (id === "pwA") $("btnCreate").click();
+    else $("btnJoin").click();
+  });
+});
+
+/* ============================================================
+   聊天操作
+   ============================================================ */
+function sendText(){
+  const text = input.value.replace(/\s+$/, "");
+  if (!text) return;
+  if (!state.connected){ toast("还没连上对方"); return; }
+  sendJSON({ t: "msg", text, ts: Date.now() });
+  addTextMsg(text, Date.now(), true);
+  input.value = "";
+  autoGrow();
+  hideTyping();
+  input.focus();
+}
+btnSend.addEventListener("click", sendText);
+
+input.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing){
+    e.preventDefault();
+    sendText();
+  }
+});
+input.addEventListener("input", () => {
+  autoGrow();
+  if (!state.connected) return;
+  const now = Date.now();
+  if (now - state.typingSentAt > TYPING_THROTTLE){
+    state.typingSentAt = now;
+    sendJSON({ t: "typing" });
+  }
+});
+
+/* 文件选择 */
+btnFile.addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", e => {
+  enqueueFiles(e.target.files);
+  e.target.value = "";
+});
+
+/* 拖拽发送 */
+const dropzone = $("dropzone");
+let dragDepth = 0;
+["dragenter", "dragover"].forEach(ev => {
+  $("shell").addEventListener(ev, e => {
+    if (!state.connected) return;
+    e.preventDefault();
+    if (ev === "dragenter") dragDepth++;
+    dropzone.classList.add("show");
+  });
+});
+$("shell").addEventListener("dragleave", e => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropzone.classList.remove("show");
+});
+$("shell").addEventListener("drop", e => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropzone.classList.remove("show");
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length){
+    enqueueFiles(e.dataTransfer.files);
+  }
+});
+
+/* 粘贴图片 / 文件 */
+document.addEventListener("paste", e => {
+  if (!state.connected) return;
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  const files = [];
+  for (const it of items){
+    if (it.kind === "file"){
+      const f = it.getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (files.length){
+    e.preventDefault();
+    enqueueFiles(files);
+  }
+});
+
+/* 离开 */
+$("btnLeave").addEventListener("click", leaveRoom);
+
+$("btnCopyPw").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(state.pw);
+    toast("密码已复制，发给对方吧");
+  } catch (e){
+    toast("复制失败，请手动记下密码：" + state.pw);
+  }
+});
+
+/* 关页面前告知对方 */
+window.addEventListener("beforeunload", () => {
+  sendJSON({ t: "bye" });
+});
+
+/* ============================================================
+   启动检查
+   ============================================================ */
+(function boot(){
+  if (typeof Peer === "undefined" || !window.isSecureContext){
+    $("secWarn").style.display = "block";
+  }
+  refreshComposer();
+})();
+</script>
+</body>
+</html>
